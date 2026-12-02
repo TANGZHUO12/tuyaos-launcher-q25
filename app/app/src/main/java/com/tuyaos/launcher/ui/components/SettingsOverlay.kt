@@ -1,0 +1,523 @@
+package com.tuyaos.launcher.ui.components
+
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.tuyaos.launcher.R
+import com.tuyaos.launcher.data.TuyaConfig
+import com.tuyaos.launcher.data.WallpaperRepository
+import com.tuyaos.launcher.permissions.PermissionSummary
+import com.tuyaos.launcher.ui.theme.LocalTuyaPalette
+import java.io.File
+
+private enum class SettingsTab(val label: String) {
+    WALLPAPER("壁纸与外观"),
+    PERMISSIONS("权限与系统")
+}
+
+/**
+ * 涂鸦OS-Q25 精简设置面板（纯触屏版，无鼠标/触控板/双击空格多余项）：
+ * - Tab 1 壁纸与外观：浅/暗涂鸦壁纸 + 自定义添加壁纸 + 深/浅色配色 + 右侧 Dock 上限
+ * - Tab 2 权限与系统：全部权限一键直达 + 桌面目录 + 切回原生桌面
+ */
+@Composable
+fun SettingsOverlay(
+    config: TuyaConfig,
+    desktopPath: String,
+    permissionSummary: PermissionSummary,
+    onUpdateConfig: ((TuyaConfig) -> TuyaConfig) -> Unit,
+    onPickCustomWallpaper: () -> Unit,
+    onDeleteCustomWallpaper: (String) -> Unit,
+    onOpenPermissionSetting: (String) -> Unit,
+    onRefreshPermissions: () -> Unit,
+    onSwitchStockLauncher: () -> Unit,
+    onOpenDefaultHomeSettings: () -> Unit,
+    onClose: () -> Unit
+) {
+    val palette = LocalTuyaPalette.current
+    var activeTab by remember { mutableStateOf(SettingsTab.WALLPAPER) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.inkPrimary.copy(alpha = 0.24f))
+            .clickable(onClick = onClose)
+            .padding(top = 48.dp, bottom = 12.dp, start = 14.dp, end = 14.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxSize()
+                .clickable(enabled = false) {},
+            color = palette.surfaceCard,
+            shape = RoundedCornerShape(18.dp),
+            border = BorderStroke(1.5.dp, palette.inkBorder.copy(alpha = 0.85f)),
+            shadowElevation = 10.dp
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Image(
+                            painter = painterResource(R.drawable.ic_tuya_settings),
+                            contentDescription = null,
+                            modifier = Modifier.size(26.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("设置 · Q25", color = palette.inkPrimary, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+                    }
+                    SmallGraffitiChip("关闭", palette.accentCoral, onClose)
+                }
+
+                // 2 大清爽分类标签页
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    SettingsTab.entries.forEach { tab ->
+                        val selected = activeTab == tab
+                        val showDot = tab == SettingsTab.PERMISSIONS && permissionSummary.missingRequiredCount > 0
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(11.dp))
+                                .background(if (selected) palette.inkPrimary else palette.inkPrimary.copy(alpha = 0.06f))
+                                .border(1.dp, if (selected) palette.inkPrimary else palette.divider, RoundedCornerShape(11.dp))
+                                .clickable { activeTab = tab }
+                                .padding(vertical = 9.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Text(
+                                    text = tab.label,
+                                    color = if (selected) palette.paperBg else palette.inkPrimary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                if (showDot) {
+                                    Box(Modifier.size(6.5.dp).clip(CircleShape).background(palette.accentCoral))
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    when (activeTab) {
+                        SettingsTab.WALLPAPER -> WallpaperSettingsTab(
+                            config = config,
+                            onUpdateConfig = onUpdateConfig,
+                            onPickCustomWallpaper = onPickCustomWallpaper,
+                            onDeleteCustomWallpaper = onDeleteCustomWallpaper
+                        )
+
+                        SettingsTab.PERMISSIONS -> PermissionsAndSystemTab(
+                            desktopPath = desktopPath,
+                            summary = permissionSummary,
+                            onOpenPermissionSetting = onOpenPermissionSetting,
+                            onRefreshPermissions = onRefreshPermissions,
+                            onSwitchStockLauncher = onSwitchStockLauncher,
+                            onOpenDefaultHomeSettings = onOpenDefaultHomeSettings
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WallpaperSettingsTab(
+    config: TuyaConfig,
+    onUpdateConfig: ((TuyaConfig) -> TuyaConfig) -> Unit,
+    onPickCustomWallpaper: () -> Unit,
+    onDeleteCustomWallpaper: (String) -> Unit
+) {
+    val palette = LocalTuyaPalette.current
+
+    SettingSectionCard("桌面壁纸") {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("内置涂鸦壁纸 & 自定义壁纸", color = palette.inkSecondary, fontSize = 11.5.sp)
+            SmallGraffitiChip("+ 添加壁纸", palette.accentCobalt, onPickCustomWallpaper)
+        }
+
+        Spacer(Modifier.height(4.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            WallpaperThumbCard(
+                label = "浅色素纸涂鸦",
+                selected = config.activeWallpaperId == WallpaperRepository.BUILTIN_LIGHT,
+                modifier = Modifier.weight(1f),
+                onClick = {
+                    onUpdateConfig {
+                        it.copy(
+                            activeWallpaperId = WallpaperRepository.BUILTIN_LIGHT,
+                            darkTheme = false
+                        )
+                    }
+                }
+            ) {
+                Image(
+                    painter = painterResource(R.drawable.wallpaper_light),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            WallpaperThumbCard(
+                label = "暗调炭纸涂鸦",
+                selected = config.activeWallpaperId == WallpaperRepository.BUILTIN_DARK,
+                modifier = Modifier.weight(1f),
+                onClick = {
+                    onUpdateConfig {
+                        it.copy(
+                            activeWallpaperId = WallpaperRepository.BUILTIN_DARK,
+                            darkTheme = true
+                        )
+                    }
+                }
+            ) {
+                Image(
+                    painter = painterResource(R.drawable.wallpaper_dark),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+
+        val validCustoms = config.customWallpapers.filter { File(it).exists() }
+        if (validCustoms.isNotEmpty()) {
+            Spacer(Modifier.height(6.dp))
+            Text("我添加的壁纸 (${validCustoms.size})", color = palette.inkPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+            validCustoms.chunked(2).forEach { rowPaths ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    rowPaths.forEach { path ->
+                        val id = "${WallpaperRepository.CUSTOM_PREFIX}$path"
+                        val bmp = remember(path) {
+                            runCatching { BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull()
+                        }
+                        Box(modifier = Modifier.weight(1f)) {
+                            WallpaperThumbCard(
+                                label = "自定义壁纸",
+                                selected = config.activeWallpaperId == id,
+                                modifier = Modifier.fillMaxWidth(),
+                                onClick = {
+                                    onUpdateConfig { it.copy(activeWallpaperId = id) }
+                                }
+                            ) {
+                                if (bmp != null) {
+                                    Image(
+                                        bitmap = bmp,
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(6.dp)
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(palette.inkPrimary.copy(alpha = 0.80f))
+                                    .clickable { onDeleteCustomWallpaper(path) }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text("删除", color = palette.paperBg, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                    if (rowPaths.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+    }
+
+    SettingSectionCard("界面外观与 Dock") {
+        SettingToggleRow(
+            title = "深色主题（含预览编辑窗暗色护眼）",
+            checked = config.darkTheme,
+            onCheckedChange = { v -> onUpdateConfig { it.copy(darkTheme = v) } }
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("右侧 Dock 常用应用上限", color = palette.inkPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(4, 5, 6).forEach { cnt ->
+                    SegmentPill("$cnt 个", config.dockMaxUserApps == cnt) {
+                        onUpdateConfig { it.copy(dockMaxUserApps = cnt) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PermissionsAndSystemTab(
+    desktopPath: String,
+    summary: PermissionSummary,
+    onOpenPermissionSetting: (String) -> Unit,
+    onRefreshPermissions: () -> Unit,
+    onSwitchStockLauncher: () -> Unit,
+    onOpenDefaultHomeSettings: () -> Unit
+) {
+    val palette = LocalTuyaPalette.current
+
+    SettingSectionCard("系统权限状态") {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("点击任意项直达对应系统设置", color = palette.inkSecondary, fontSize = 11.sp)
+            SmallGraffitiChip("刷新状态", palette.accentCobalt, onRefreshPermissions)
+        }
+
+        summary.items.forEach { item ->
+            val statusColor = when {
+                item.granted -> palette.accentMint
+                item.required -> palette.accentCoral
+                else -> palette.accentMustard
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(palette.surfaceCard)
+                    .border(1.dp, palette.divider, RoundedCornerShape(11.dp))
+                    .clickable { onOpenPermissionSetting(item.id) }
+                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(9.dp)
+            ) {
+                Box(Modifier.size(9.dp).clip(CircleShape).background(statusColor))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(item.title, color = palette.inkPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                    Text(item.subtitle, color = palette.inkSecondary, fontSize = 10.5.sp, lineHeight = 14.sp)
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(statusColor.copy(alpha = 0.16f))
+                        .border(1.dp, statusColor.copy(alpha = 0.65f), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 9.dp, vertical = 5.dp)
+                ) {
+                    Text(item.actionLabel, color = palette.inkPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+
+    SettingSectionCard("桌面目录与原生启动器") {
+        Text(
+            text = "桌面目录：$desktopPath",
+            color = palette.inkSecondary,
+            fontSize = 11.sp,
+            fontFamily = FontFamily.Monospace
+        )
+        Spacer(Modifier.height(2.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            SmallGraffitiChip("切回原生桌面", palette.accentCoral, onSwitchStockLauncher)
+            SmallGraffitiChip("默认主屏幕设置", palette.accentCobalt, onOpenDefaultHomeSettings)
+        }
+    }
+}
+
+@Composable
+private fun WallpaperThumbCard(
+    label: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+    preview: @Composable () -> Unit
+) {
+    val palette = LocalTuyaPalette.current
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .border(
+                width = if (selected) 2.2.dp else 1.dp,
+                color = if (selected) palette.accentCobalt else palette.divider,
+                shape = RoundedCornerShape(12.dp)
+            )
+            .clickable(onClick = onClick)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1.25f)
+                .clip(RoundedCornerShape(topStart = 11.dp, topEnd = 11.dp))
+        ) {
+            preview()
+            if (selected) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(palette.accentCobalt)
+                        .padding(horizontal = 7.dp, vertical = 2.5.dp)
+                ) {
+                    Text("使用中", color = palette.surfaceElevated, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(palette.surfaceCard)
+                .padding(vertical = 6.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(label, color = palette.inkPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
+@Composable
+private fun SettingSectionCard(
+    title: String,
+    content: @Composable () -> Unit
+) {
+    val palette = LocalTuyaPalette.current
+    Surface(
+        color = palette.surfaceElevated.copy(alpha = 0.68f),
+        shape = RoundedCornerShape(13.dp),
+        border = BorderStroke(1.dp, palette.divider)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(title, color = palette.inkPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.ExtraBold)
+            content()
+        }
+    }
+}
+
+@Composable
+private fun SettingToggleRow(
+    title: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    val palette = LocalTuyaPalette.current
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = title,
+            color = palette.inkPrimary,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.weight(1f).padding(end = 8.dp)
+        )
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = palette.paperBg,
+                checkedTrackColor = palette.accentMint
+            )
+        )
+    }
+}
+
+@Composable
+private fun SegmentPill(
+    text: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val palette = LocalTuyaPalette.current
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(9.dp))
+            .background(if (selected) palette.inkPrimary else palette.inkPrimary.copy(alpha = 0.08f))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+    ) {
+        Text(
+            text = text,
+            color = if (selected) palette.paperBg else palette.inkPrimary,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Bold
+        )
+    }
+}
