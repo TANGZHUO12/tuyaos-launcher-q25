@@ -1,5 +1,9 @@
 package com.tuyaos.launcher
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.BitmapFactory
 import android.os.Bundle
 import android.os.Handler
@@ -15,13 +19,18 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -31,26 +40,40 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.tuyaos.launcher.data.AppRepository
 import com.tuyaos.launcher.data.DesktopRepository
+import com.tuyaos.launcher.data.FileKind
+import com.tuyaos.launcher.data.FileTypes
+import com.tuyaos.launcher.data.NotesRepository
+import com.tuyaos.launcher.data.SettingsBackup
 import com.tuyaos.launcher.data.SystemStatsMonitor
 import com.tuyaos.launcher.data.TombstoneRepository
 import com.tuyaos.launcher.data.TuyaNotificationBus
+import com.tuyaos.launcher.data.UsbDriveRepository
 import com.tuyaos.launcher.data.WallpaperRepository
 import com.tuyaos.launcher.permissions.PermissionManager
 import com.tuyaos.launcher.ui.components.AppDrawerOverlay
+import com.tuyaos.launcher.ui.components.BuiltInApp
 import com.tuyaos.launcher.ui.components.DesktopCanvas
 import com.tuyaos.launcher.ui.components.FinderOverlay
+import com.tuyaos.launcher.ui.components.ImageViewerOverlay
 import com.tuyaos.launcher.ui.components.LeftDockBar
+import com.tuyaos.launcher.ui.components.LeftSideColumn
 import com.tuyaos.launcher.ui.components.MacNotificationStack
-import com.tuyaos.launcher.ui.components.RightTombstoneBar
+import com.tuyaos.launcher.ui.components.NotesOverlay
+import com.tuyaos.launcher.ui.components.PdfViewerOverlay
 import com.tuyaos.launcher.ui.components.SettingsOverlay
 import com.tuyaos.launcher.ui.components.TextPreviewEditorOverlay
 import com.tuyaos.launcher.ui.components.TopMenuBar
+import com.tuyaos.launcher.ui.components.TuyaDialogActionButton
+import com.tuyaos.launcher.ui.components.TuyaSketchDialog
+import com.tuyaos.launcher.ui.theme.LocalTuyaPalette
 import com.tuyaos.launcher.ui.theme.TuyaTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -71,6 +94,9 @@ class MainActivity : ComponentActivity() {
     private lateinit var wallpaperRepo: WallpaperRepository
     private lateinit var statsMonitor: SystemStatsMonitor
     private lateinit var permissionManager: PermissionManager
+    private lateinit var usbDriveRepo: UsbDriveRepository
+    private lateinit var notesRepo: NotesRepository
+    private lateinit var settingsBackup: SettingsBackup
 
     private val frameMetricsListener = Window.OnFrameMetricsAvailableListener { _, metrics, _ ->
         val drawNs = metrics.getMetric(FrameMetrics.DRAW_DURATION)
@@ -82,7 +108,22 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private var resumeTrigger by mutableStateOf(0)
+    private var resumeTrigger by mutableIntStateOf(0)
+    private var isResumed by mutableStateOf(false)
+    private var usbEventTick by mutableIntStateOf(0)
+
+    /** 系统挂载 / 卸载广播：U 盘插拔时立即触发一次刷新（轮询作为兜底） */
+    private val mediaMountReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_MEDIA_MOUNTED,
+                Intent.ACTION_MEDIA_UNMOUNTED,
+                Intent.ACTION_MEDIA_EJECT,
+                Intent.ACTION_MEDIA_REMOVED,
+                Intent.ACTION_MEDIA_BAD_REMOVAL -> usbEventTick++
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -91,12 +132,25 @@ class MainActivity : ComponentActivity() {
         val settings = TuyaApp.instance.settings
         appRepo = AppRepository(this)
         tombstoneRepo = TombstoneRepository(this)
-        desktopRepo = DesktopRepository(this, settings)
+        usbDriveRepo = UsbDriveRepository(this)
+        desktopRepo = DesktopRepository(this, settings, usbDriveRepo)
         wallpaperRepo = WallpaperRepository(this, settings)
         statsMonitor = SystemStatsMonitor(this)
         permissionManager = PermissionManager(this)
+        notesRepo = NotesRepository(this)
+        settingsBackup = SettingsBackup(this, settings, notesRepo, desktopRepo)
 
         window.addOnFrameMetricsAvailableListener(frameMetricsListener, Handler(Looper.getMainLooper()))
+
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_MEDIA_MOUNTED)
+            addAction(Intent.ACTION_MEDIA_UNMOUNTED)
+            addAction(Intent.ACTION_MEDIA_EJECT)
+            addAction(Intent.ACTION_MEDIA_REMOVED)
+            addAction(Intent.ACTION_MEDIA_BAD_REMOVAL)
+            addDataScheme("file")
+        }
+        runCatching { registerReceiver(mediaMountReceiver, filter) }
 
         setContent {
             TuyaDesktopRoot(
@@ -106,7 +160,12 @@ class MainActivity : ComponentActivity() {
                 wallpaperRepo = wallpaperRepo,
                 statsMonitor = statsMonitor,
                 permissionManager = permissionManager,
-                resumeTick = resumeTrigger
+                usbDriveRepo = usbDriveRepo,
+                notesRepo = notesRepo,
+                settingsBackup = settingsBackup,
+                resumeTick = resumeTrigger,
+                resumed = isResumed,
+                usbEventTick = usbEventTick
             )
         }
     }
@@ -114,7 +173,13 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         enableImmersiveDesktopMode()
+        isResumed = true
         resumeTrigger++
+    }
+
+    override fun onPause() {
+        isResumed = false
+        super.onPause()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -124,6 +189,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         runCatching { window.removeOnFrameMetricsAvailableListener(frameMetricsListener) }
+        runCatching { unregisterReceiver(mediaMountReceiver) }
         super.onDestroy()
     }
 
@@ -144,13 +210,21 @@ private fun TuyaDesktopRoot(
     wallpaperRepo: WallpaperRepository,
     statsMonitor: SystemStatsMonitor,
     permissionManager: PermissionManager,
-    resumeTick: Int
+    usbDriveRepo: UsbDriveRepository,
+    notesRepo: NotesRepository,
+    settingsBackup: SettingsBackup,
+    resumeTick: Int,
+    resumed: Boolean,
+    usbEventTick: Int
 ) {
     val settings = TuyaApp.instance.settings
     val config by settings.config.collectAsState()
     val installedApps by appRepo.apps.collectAsState()
     val recentEntries by tombstoneRepo.entries.collectAsState()
     val desktopItems by desktopRepo.items.collectAsState()
+    val drives by usbDriveRepo.drives.collectAsState()
+    val hasAllFiles by desktopRepo.hasAllFilesAccessFlow.collectAsState()
+    val mergedLegacy by desktopRepo.mergedLegacyCount.collectAsState()
     val notifications by TuyaNotificationBus.notifications.collectAsState()
 
     val scope = rememberCoroutineScope()
@@ -158,9 +232,21 @@ private fun TuyaDesktopRoot(
     var finderTargetPath by remember { mutableStateOf(desktopRepo.getDesktopRootDir().absolutePath) }
     var finderAddToDesktopMode by remember { mutableStateOf(false) }
     var previewEditorFile by remember { mutableStateOf<File?>(null) }
+    var pdfFile by remember { mutableStateOf<File?>(null) }
+    var imageFile by remember { mutableStateOf<File?>(null) }
+    var notesOpen by remember { mutableStateOf(false) }
     var notificationCenterOpen by remember { mutableStateOf(false) }
     var permissionSummary by remember { mutableStateOf(permissionManager.inspect()) }
+    var pendingApk by remember { mutableStateOf<File?>(null) }
+    var showApkPermissionDialog by remember { mutableStateOf(false) }
+    var backupStatus by remember { mutableStateOf<String?>(null) }
+    var toast by remember { mutableStateOf<String?>(null) }
 
+    val builtInApps = remember {
+        listOf(BuiltInApp(id = "notes", label = "备忘录", iconRes = R.drawable.ic_tuya_notes))
+    }
+
+    // 自定义壁纸图片选择器
     val wallpaperPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -169,12 +255,56 @@ private fun TuyaDesktopRoot(
         }
     }
 
-    BackHandler(enabled = true) {
-        when {
-            previewEditorFile != null -> previewEditorFile = null
-            notificationCenterOpen -> notificationCenterOpen = false
-            activeOverlay != ActiveOverlay.NONE -> activeOverlay = ActiveOverlay.NONE
-            else -> Unit
+    // 备份导入选择器
+    val backupPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val result = settingsBackup.importFrom(uri)
+                backupStatus = if (result.ok) "导入成功：${result.message}" else result.message
+                permissionSummary = permissionManager.inspect()
+            }
+        }
+    }
+
+    fun showToast(message: String) {
+        toast = message
+    }
+
+    fun installApk(target: File) {
+        if (permissionManager.canRequestPackageInstalls()) {
+            if (!permissionManager.installApk(target)) showToast("无法调起系统安装器")
+        } else {
+            pendingApk = target
+            permissionSummary = permissionManager.inspect()
+            showApkPermissionDialog = true
+        }
+    }
+
+    /** 桌面 / 访达点按文件的统一分流入口 */
+    fun openFile(target: File) {
+        when (FileTypes.kindOf(target)) {
+            FileKind.FOLDER -> {
+                finderTargetPath = target.absolutePath
+                finderAddToDesktopMode = false
+                activeOverlay = ActiveOverlay.FINDER
+            }
+            FileKind.TEXT -> if (FileTypes.isEditableTextFile(target)) {
+                previewEditorFile = target
+            } else {
+                desktopRepo.openFileWithSystem(target)
+            }
+            FileKind.PDF -> pdfFile = target
+            FileKind.IMAGE -> imageFile = target
+            FileKind.APK -> installApk(target)
+            FileKind.OTHER -> desktopRepo.openFileWithSystem(target)
+        }
+    }
+
+    fun launchApp(packageName: String) {
+        if (appRepo.launchApp(packageName)) {
+            tombstoneRepo.recordLaunch(packageName)
         }
     }
 
@@ -186,25 +316,46 @@ private fun TuyaDesktopRoot(
                 settings.update { it.copy(dockPackages = initial) }
             }
         }
+        usbDriveRepo.refresh()
         desktopRepo.refresh()
         tombstoneRepo.refresh(appRepo.apps.value.map { it.packageName }.toSet())
     }
 
     LaunchedEffect(resumeTick) {
         permissionSummary = permissionManager.inspect()
+        usbDriveRepo.refresh()
         desktopRepo.refresh()
         tombstoneRepo.refresh(appRepo.apps.value.map { it.packageName }.toSet())
+        // 从系统「允许安装未知应用」页回来：若已授权且之前有等待安装的 APK，直接继续安装
+        val waiting = pendingApk
+        if (waiting != null) {
+            pendingApk = null
+            if (permissionManager.canRequestPackageInstalls()) {
+                permissionManager.installApk(waiting)
+            }
+        }
     }
 
-    LaunchedEffect(Unit) {
+    // U 盘即插即用：桌面可见时每 1.5 秒轮询一次挂载卷；系统挂载广播到来时立即再刷一次
+    LaunchedEffect(resumed, usbEventTick) {
+        if (!resumed) return@LaunchedEffect
         while (true) {
+            val changed = usbDriveRepo.refresh()
+            if (changed) desktopRepo.refresh()
+            delay(1500L)
+        }
+    }
+
+    // 左侧最近访问栏实时刷新：每 2 秒同步最新使用记录
+    LaunchedEffect(resumed) {
+        while (resumed) {
             delay(2000L)
             tombstoneRepo.refresh(appRepo.apps.value.map { it.packageName }.toSet())
         }
     }
 
-    LaunchedEffect(Unit) {
-        while (true) {
+    LaunchedEffect(resumed) {
+        while (resumed) {
             statsMonitor.sample()
             delay(1200L)
         }
@@ -225,15 +376,20 @@ private fun TuyaDesktopRoot(
         } else null
     }
 
-    fun launchApp(packageName: String) {
-        if (appRepo.launchApp(packageName)) {
-            tombstoneRepo.recordLaunch(packageName)
+    BackHandler(enabled = true) {
+        when {
+            imageFile != null -> imageFile = null
+            pdfFile != null -> pdfFile = null
+            previewEditorFile != null -> previewEditorFile = null
+            notesOpen -> notesOpen = false
+            notificationCenterOpen -> notificationCenterOpen = false
+            activeOverlay != ActiveOverlay.NONE -> activeOverlay = ActiveOverlay.NONE
         }
     }
 
     TuyaTheme(darkTheme = config.darkTheme) {
         Box(modifier = Modifier.fillMaxSize()) {
-            // 1. 720×720 点对点壁纸底图
+            // 1. 壁纸底图
             if (customWallpaperBitmap != null) {
                 Image(
                     bitmap = customWallpaperBitmap,
@@ -255,7 +411,7 @@ private fun TuyaDesktopRoot(
                 )
             }
 
-            // 2. macOS 级三栏桌面结构（Q25 3.5寸屏触控精调）：左「最近访问」| 中「3列文件桌面」| 右「Dock」
+            // 2. 桌面三栏结构（Q25 3.5 寸屏触控精调）：左侧「工作生活 + 最近访问」| 中间「3 列文件桌面」| 右侧「Dock」
             Column(modifier = Modifier.fillMaxSize()) {
                 TopMenuBar(
                     statsFlow = statsMonitor.stats,
@@ -264,6 +420,7 @@ private fun TuyaDesktopRoot(
                     onRefreshDesktop = {
                         scope.launch {
                             appRepo.refresh()
+                            usbDriveRepo.refresh()
                             desktopRepo.refresh()
                             tombstoneRepo.refresh(appRepo.apps.value.map { it.packageName }.toSet())
                             permissionSummary = permissionManager.inspect()
@@ -287,9 +444,13 @@ private fun TuyaDesktopRoot(
                         .weight(1f)
                         .fillMaxWidth()
                 ) {
-                    RightTombstoneBar(
-                        entries = recentEntries,
+                    LeftSideColumn(
+                        builtInApps = builtInApps,
+                        recentEntries = recentEntries,
                         appLookup = { appMap[it] },
+                        onOpenBuiltIn = { app ->
+                            if (app.id == "notes") notesOpen = true
+                        },
                         onLaunchApp = { launchApp(it) },
                         onDismissEntry = { tombstoneRepo.dismiss(it) },
                         onOpenAppInfo = { permissionManager.openAppDetails(it) },
@@ -298,19 +459,16 @@ private fun TuyaDesktopRoot(
 
                     DesktopCanvas(
                         items = desktopItems,
+                        showStorageHint = !hasAllFiles,
+                        onRequestFilePermission = {
+                            permissionManager.openSettingFor(PermissionManager.ID_ALL_FILES)
+                        },
                         onOpenFolder = { path ->
                             finderTargetPath = path
                             finderAddToDesktopMode = false
                             activeOverlay = ActiveOverlay.FINDER
                         },
-                        onOpenFile = { item ->
-                            val target = File(item.path)
-                            if (DesktopRepository.isEditableTextFile(target)) {
-                                previewEditorFile = target
-                            } else {
-                                desktopRepo.openFileWithSystem(target)
-                            }
-                        },
+                        onOpenFile = { item -> openFile(File(item.path)) },
                         onOpenFileExternal = { item ->
                             desktopRepo.openFileWithSystem(File(item.path))
                         },
@@ -331,10 +489,16 @@ private fun TuyaDesktopRoot(
                             activeOverlay = ActiveOverlay.FINDER
                         },
                         onRenameItem = { item, newName ->
-                            scope.launch { desktopRepo.renameItem(item, newName) }
+                            scope.launch {
+                                if (!desktopRepo.renameItem(item, newName)) showToast("重命名失败：可能有重名")
+                            }
                         },
                         onRemoveItem = { item, deleteReal ->
-                            scope.launch { desktopRepo.removeItem(item, deleteReal) }
+                            scope.launch {
+                                if (!desktopRepo.removeItem(item, deleteReal)) {
+                                    showToast("删除失败，请检查文件权限")
+                                }
+                            }
                         },
                         onMoveItem = { from, to ->
                             desktopRepo.moveItemOrder(from, to)
@@ -368,7 +532,7 @@ private fun TuyaDesktopRoot(
                 }
             }
 
-            // 3. macOS 风格右上角通知横幅 & 通知中心（贴合 42dp 顶条与 68dp 右 Dock）
+            // 3. 右上角通知横幅 & 通知中心（位于右侧 Dock 内侧、顶条正下方）
             MacNotificationStack(
                 notifications = notifications,
                 centerOpen = notificationCenterOpen,
@@ -382,7 +546,7 @@ private fun TuyaDesktopRoot(
                     .padding(top = 44.dp, end = 70.dp)
             )
 
-            // 4. 顶层功能浮窗
+            // 4. 顶层功能浮窗（应用库 / 内置访达 / 分类设置中心）
             when (activeOverlay) {
                 ActiveOverlay.APP_DRAWER -> {
                     AppDrawerOverlay(
@@ -428,13 +592,15 @@ private fun TuyaDesktopRoot(
                         initialPath = finderTargetPath,
                         desktopRootDir = desktopRepo.getDesktopRootDir(),
                         hasAllFilesAccess = desktopRepo.hasAllFilesAccess(),
+                        drives = drives,
                         addToDesktopMode = finderAddToDesktopMode,
                         onRequestFilePermission = {
                             permissionManager.openSettingFor(PermissionManager.ID_ALL_FILES)
                         },
-                        onOpenTextPreview = { file ->
-                            previewEditorFile = file
-                        },
+                        onOpenTextPreview = { file -> previewEditorFile = file },
+                        onOpenPdf = { file -> pdfFile = file },
+                        onOpenImage = { file -> imageFile = file },
+                        onInstallApk = { file -> installApk(file) },
                         onOpenWithSystem = { file -> desktopRepo.openFileWithSystem(file) },
                         onCopyToDesktop = { file -> desktopRepo.copyToDesktop(file) != null },
                         onMoveToDesktop = { file -> desktopRepo.moveToDesktop(file) != null },
@@ -453,6 +619,7 @@ private fun TuyaDesktopRoot(
                         config = config,
                         desktopPath = desktopRepo.getDesktopRootDir().absolutePath,
                         permissionSummary = permissionSummary,
+                        backupStatus = backupStatus,
                         onUpdateConfig = { transform -> settings.update(transform) },
                         onPickCustomWallpaper = {
                             wallpaperPicker.launch(arrayOf("image/*"))
@@ -466,6 +633,19 @@ private fun TuyaDesktopRoot(
                         onOpenDefaultHomeSettings = {
                             permissionManager.openSettingFor(PermissionManager.ID_DEFAULT_HOME)
                         },
+                        onExportBackup = {
+                            scope.launch {
+                                val result = settingsBackup.export()
+                                backupStatus = if (result.ok) {
+                                    "备份已导出：${result.message}"
+                                } else {
+                                    "导出失败：${result.message}"
+                                }
+                            }
+                        },
+                        onImportBackup = {
+                            backupPicker.launch(arrayOf("application/json", "text/*", "application/octet-stream"))
+                        },
                         onClose = { activeOverlay = ActiveOverlay.NONE }
                     )
                 }
@@ -473,7 +653,14 @@ private fun TuyaDesktopRoot(
                 ActiveOverlay.NONE -> Unit
             }
 
-            // 5. 非全屏浮窗文本预览与批注编辑器（MD / TXT）
+            // 5. 非全屏浮窗（可盖在桌面或访达上方）：备忘录 / 文本预览批注 / PDF 浏览 / 图片浏览
+            if (notesOpen) {
+                NotesOverlay(
+                    repo = notesRepo,
+                    onClose = { notesOpen = false }
+                )
+            }
+
             previewEditorFile?.let { editingFile ->
                 TextPreviewEditorOverlay(
                     file = editingFile,
@@ -487,6 +674,113 @@ private fun TuyaDesktopRoot(
                     }
                 )
             }
+
+            pdfFile?.let { file ->
+                PdfViewerOverlay(
+                    file = file,
+                    onOpenWithSystem = { f -> desktopRepo.openFileWithSystem(f) },
+                    onClose = { pdfFile = null }
+                )
+            }
+
+            imageFile?.let { file ->
+                ImageViewerOverlay(
+                    file = file,
+                    onOpenWithSystem = { f -> desktopRepo.openFileWithSystem(f) },
+                    onClose = { imageFile = null }
+                )
+            }
+
+            // 6. 轻提示
+            toast?.let { message ->
+                TuyaToast(message)
+                LaunchedEffect(message) {
+                    delay(2000L)
+                    toast = null
+                }
+            }
+
+            // 7. 更新接口提示：拿到全盘权限后自动把旧桌面文件并入规范目录
+            if (mergedLegacy > 0) {
+                val canonicalPath = desktopRepo.getCanonicalRootDir().absolutePath
+                TuyaSketchDialog(
+                    title = "桌面文件已归并",
+                    onDismiss = { desktopRepo.mergedLegacyCount.value = 0 },
+                    actions = {
+                        TuyaDialogActionButton("知道了", filled = true, onClick = {
+                            desktopRepo.mergedLegacyCount.value = 0
+                        })
+                    }
+                ) {
+                    Text(
+                        text = "已把 $mergedLegacy 个旧位置的桌面文件迁移到 $canonicalPath，一个都没少。",
+                        color = LocalTuyaPalette.current.inkPrimary,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp
+                    )
+                }
+            }
+
+            // 8. 安装 APK 前的权限引导
+            if (showApkPermissionDialog) {
+                val palette = LocalTuyaPalette.current
+                TuyaSketchDialog(
+                    title = "需要开启「允许安装应用」",
+                    onDismiss = {
+                        showApkPermissionDialog = false
+                        pendingApk = null
+                    },
+                    actions = {
+                        TuyaDialogActionButton("取消", onClick = {
+                            showApkPermissionDialog = false
+                            pendingApk = null
+                        })
+                        Spacer(Modifier.width(6.dp))
+                        TuyaDialogActionButton(
+                            text = "去开启",
+                            accent = palette.accentCobalt,
+                            filled = true,
+                            onClick = {
+                                showApkPermissionDialog = false
+                                permissionManager.openSettingFor(PermissionManager.ID_INSTALL_APK)
+                            }
+                        )
+                    }
+                ) {
+                    Text(
+                        text = "在访达或桌面直接安装 APK，需要先在系统设置里允许涂鸦OS「安装未知应用」。开启后回来会自动继续安装。",
+                        color = palette.inkPrimary,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 桌面底部居中的轻提示（涂鸦纸片风，Q25 字号放大） */
+@Composable
+private fun TuyaToast(message: String) {
+    val palette = LocalTuyaPalette.current
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(bottom = 64.dp),
+        contentAlignment = Alignment.BottomCenter
+    ) {
+        Surface(
+            color = palette.inkPrimary,
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp),
+            shadowElevation = 6.dp
+        ) {
+            Text(
+                text = message,
+                color = palette.paperBg,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+            )
         }
     }
 }

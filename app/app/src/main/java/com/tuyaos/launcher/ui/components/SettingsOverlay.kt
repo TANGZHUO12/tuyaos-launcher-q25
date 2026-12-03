@@ -36,17 +36,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.tuyaos.launcher.BuildConfig
 import com.tuyaos.launcher.R
 import com.tuyaos.launcher.data.TuyaConfig
 import com.tuyaos.launcher.data.WallpaperRepository
 import com.tuyaos.launcher.permissions.PermissionSummary
 import com.tuyaos.launcher.ui.theme.LocalTuyaPalette
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 private enum class SettingsTab(val label: String) {
     WALLPAPER("壁纸与外观"),
@@ -54,15 +59,16 @@ private enum class SettingsTab(val label: String) {
 }
 
 /**
- * 涂鸦OS-Q25 精简设置面板（纯触屏版，无鼠标/触控板/双击空格多余项）：
- * - Tab 1 壁纸与外观：浅/暗涂鸦壁纸 + 自定义添加壁纸 + 深/浅色配色 + 右侧 Dock 上限
- * - Tab 2 权限与系统：全部权限一键直达 + 桌面目录 + 切回原生桌面
+ * 涂鸦OS-Q25 精简设置面板（纯触屏版）：
+ * - Tab 1 壁纸与外观：浅/暗涂鸦壁纸 + 自定义添加壁纸 + 深/浅色配色 + 右侧 Dock 上限（4 / 5 / 6 / 7）
+ * - Tab 2 权限与系统：全部权限一键直达 + APK 安装开关 + 桌面目录 + 切回原生桌面 + 备份导出 / 导入，末尾是版本号
  */
 @Composable
 fun SettingsOverlay(
     config: TuyaConfig,
     desktopPath: String,
     permissionSummary: PermissionSummary,
+    backupStatus: String?,
     onUpdateConfig: ((TuyaConfig) -> TuyaConfig) -> Unit,
     onPickCustomWallpaper: () -> Unit,
     onDeleteCustomWallpaper: (String) -> Unit,
@@ -70,6 +76,8 @@ fun SettingsOverlay(
     onRefreshPermissions: () -> Unit,
     onSwitchStockLauncher: () -> Unit,
     onOpenDefaultHomeSettings: () -> Unit,
+    onExportBackup: () -> Unit,
+    onImportBackup: () -> Unit,
     onClose: () -> Unit
 ) {
     val palette = LocalTuyaPalette.current
@@ -169,10 +177,13 @@ fun SettingsOverlay(
                         SettingsTab.PERMISSIONS -> PermissionsAndSystemTab(
                             desktopPath = desktopPath,
                             summary = permissionSummary,
+                            backupStatus = backupStatus,
                             onOpenPermissionSetting = onOpenPermissionSetting,
                             onRefreshPermissions = onRefreshPermissions,
                             onSwitchStockLauncher = onSwitchStockLauncher,
-                            onOpenDefaultHomeSettings = onOpenDefaultHomeSettings
+                            onOpenDefaultHomeSettings = onOpenDefaultHomeSettings,
+                            onExportBackup = onExportBackup,
+                            onImportBackup = onImportBackup
                         )
                     }
                 }
@@ -314,7 +325,7 @@ private fun WallpaperSettingsTab(
         ) {
             Text("右侧 Dock 常用应用上限", color = palette.inkPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf(4, 5, 6).forEach { cnt ->
+                listOf(4, 5, 6, 7).forEach { cnt ->
                     SegmentPill("$cnt 个", config.dockMaxUserApps == cnt) {
                         onUpdateConfig { it.copy(dockMaxUserApps = cnt) }
                     }
@@ -328,10 +339,13 @@ private fun WallpaperSettingsTab(
 private fun PermissionsAndSystemTab(
     desktopPath: String,
     summary: PermissionSummary,
+    backupStatus: String?,
     onOpenPermissionSetting: (String) -> Unit,
     onRefreshPermissions: () -> Unit,
     onSwitchStockLauncher: () -> Unit,
-    onOpenDefaultHomeSettings: () -> Unit
+    onOpenDefaultHomeSettings: () -> Unit,
+    onExportBackup: () -> Unit,
+    onImportBackup: () -> Unit
 ) {
     val palette = LocalTuyaPalette.current
 
@@ -367,14 +381,26 @@ private fun PermissionsAndSystemTab(
                     Text(item.title, color = palette.inkPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                     Text(item.subtitle, color = palette.inkSecondary, fontSize = 10.5.sp, lineHeight = 14.sp)
                 }
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(statusColor.copy(alpha = 0.16f))
-                        .border(1.dp, statusColor.copy(alpha = 0.65f), RoundedCornerShape(8.dp))
-                        .padding(horizontal = 9.dp, vertical = 5.dp)
-                ) {
-                    Text(item.actionLabel, color = palette.inkPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                if (item.showAsSwitch) {
+                    // 开关样式：状态就是系统权限状态，点它跳到系统页切换
+                    Switch(
+                        checked = item.granted,
+                        onCheckedChange = { onOpenPermissionSetting(item.id) },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = palette.paperBg,
+                            checkedTrackColor = palette.accentMint
+                        )
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(statusColor.copy(alpha = 0.16f))
+                            .border(1.dp, statusColor.copy(alpha = 0.65f), RoundedCornerShape(8.dp))
+                            .padding(horizontal = 9.dp, vertical = 5.dp)
+                    ) {
+                        Text(item.actionLabel, color = palette.inkPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }
@@ -391,6 +417,73 @@ private fun PermissionsAndSystemTab(
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             SmallGraffitiChip("切回原生桌面", palette.accentCoral, onSwitchStockLauncher)
             SmallGraffitiChip("默认主屏幕设置", palette.accentCobalt, onOpenDefaultHomeSettings)
+        }
+    }
+
+    SettingSectionCard("更新与数据（覆盖更新不丢数据）") {
+        Text(
+            text = "覆盖安装新版本时：Dock、应用分组、壁纸、主题、桌面排序与备忘录都会自动保留，" +
+                "桌面目录里的文件原样不动。卸载重装或换机前，建议先导出一份备份。",
+            color = palette.inkSecondary,
+            fontSize = 11.sp,
+            lineHeight = 15.sp
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            SmallGraffitiChip("导出备份", palette.accentCobalt, onExportBackup)
+            SmallGraffitiChip("导入备份", palette.accentMustard, onImportBackup)
+        }
+        if (!backupStatus.isNullOrBlank()) {
+            Text(
+                text = backupStatus,
+                color = palette.accentMint,
+                fontSize = 11.sp,
+                lineHeight = 15.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+    }
+
+    // 版本号（权限设置的最末尾）
+    val context = LocalContext.current
+    val (versionName, versionCode, installedAt) = remember(context) {
+        runCatching {
+            val info = context.packageManager.getPackageInfo(context.packageName, 0)
+            Triple(info.versionName ?: BuildConfig.VERSION_NAME, info.longVersionCode, info.lastUpdateTime)
+        }.getOrDefault(Triple(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE.toLong(), 0L))
+    }
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = palette.surfaceElevated.copy(alpha = 0.68f),
+        shape = RoundedCornerShape(13.dp),
+        border = BorderStroke(1.dp, palette.divider)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Image(
+                painter = painterResource(R.drawable.ic_tuya_apps),
+                contentDescription = null,
+                modifier = Modifier.size(24.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text("涂鸦OS · Q25", color = palette.inkPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    text = "版本 $versionName ($versionCode)" +
+                        if (installedAt > 0L) {
+                            " · ${SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date(installedAt))} 安装"
+                        } else {
+                            ""
+                        },
+                    color = palette.inkSecondary,
+                    fontSize = 10.5.sp,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
+            TuyaInkDots()
         }
     }
 }

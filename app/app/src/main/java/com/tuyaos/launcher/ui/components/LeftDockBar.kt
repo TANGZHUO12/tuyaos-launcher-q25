@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
@@ -42,6 +43,7 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -53,8 +55,10 @@ import kotlin.math.exp
 
 /**
  * Q25 右侧竖向 Dock 栏（纯触屏精调）：
- * - 宽 68dp、槽位 48dp（3.5寸屏手指一按就准），与左侧最近访问栏严格等宽
- * - 支持手指滑过向左丝滑鱼眼放大（graphicsLayer 零重排）
+ * - 宽 68dp，与左侧栏严格等宽；槽位最大 48dp（3.5寸屏手指一按就准）
+ * - 保留手指滑过向左丝滑鱼眼放大（graphicsLayer 零重排）
+ * - 背板高度严格跟随图标数量，常用应用 4~7 个都不会在底部留空；
+ *   7 个在 3.5 寸屏上一列略放不下时，槽位按可用高度自动等比缩小，保证一列放下且不溢出
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -76,7 +80,10 @@ fun LeftDockBar(
     val itemCenterYMap = remember { mutableStateMapOf<String, Float>() }
     val radiusPx = with(density) { 88.dp.toPx() }
 
-    Box(
+    val pinned = dockApps.take(maxUserApps)
+    val slotCount = (2 + pinned.size).coerceAtLeast(1)
+
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxHeight()
             .width(68.dp)
@@ -102,6 +109,12 @@ fun LeftDockBar(
             },
         contentAlignment = Alignment.Center
     ) {
+        // 按可用高度反推槽位：背板上下内边距 16dp + 分隔条 1.5dp + 槽位之间的间距
+        val spacing = 7.dp
+        val fitted = ((maxHeight - 16.dp - 1.5.dp - spacing * slotCount) / slotCount).coerceAtLeast(0.dp)
+        val slotSize: Dp = minOf(48.dp, fitted)
+
+        // 背板不撑满整列：高度 = 内容高度，几个图标就多高，底部不会空出一截
         Surface(
             color = palette.surfaceBar,
             shape = RoundedCornerShape(18.dp),
@@ -111,13 +124,14 @@ fun LeftDockBar(
             Column(
                 modifier = Modifier.padding(vertical = 8.dp, horizontal = 5.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(7.dp)
+                verticalArrangement = Arrangement.spacedBy(spacing)
             ) {
                 DockIconSlot(
                     slotKey = "fixed_apps",
                     label = "应用",
                     drawableRes = R.drawable.ic_tuya_apps,
                     bitmap = null,
+                    slotSize = slotSize,
                     pointerRootY = pointerRootY,
                     radiusPx = radiusPx,
                     onCenterMeasured = { itemCenterYMap["fixed_apps"] = it },
@@ -132,6 +146,7 @@ fun LeftDockBar(
                     label = "访达",
                     drawableRes = R.drawable.ic_tuya_finder,
                     bitmap = null,
+                    slotSize = slotSize,
                     pointerRootY = pointerRootY,
                     radiusPx = radiusPx,
                     onCenterMeasured = { itemCenterYMap["fixed_finder"] = it },
@@ -149,7 +164,6 @@ fun LeftDockBar(
                         .background(palette.inkBorder.copy(alpha = 0.25f))
                 )
 
-                val pinned = dockApps.take(maxUserApps)
                 pinned.forEach { app ->
                     var menuOpen by remember(app.packageName) { mutableStateOf(false) }
                     Box {
@@ -158,6 +172,7 @@ fun LeftDockBar(
                             label = app.label,
                             drawableRes = null,
                             bitmap = app.icon,
+                            slotSize = slotSize,
                             pointerRootY = pointerRootY,
                             radiusPx = radiusPx,
                             onCenterMeasured = { itemCenterYMap[app.packageName] = it },
@@ -198,6 +213,7 @@ private fun DockIconSlot(
     label: String,
     drawableRes: Int?,
     bitmap: ImageBitmap?,
+    slotSize: Dp,
     pointerRootY: Float,
     radiusPx: Float,
     onCenterMeasured: (Float) -> Unit,
@@ -227,12 +243,13 @@ private fun DockIconSlot(
         label = "dockScale_$slotKey"
     )
 
+    // 位于屏幕右侧，放大时向左平滑推开
     val shiftLeftPx = -(animScale - 1f) * 28f
 
     Box(
         modifier = Modifier
             .zIndex(if (animScale > 1.05f) animScale else 0f)
-            .size(48.dp)
+            .size(slotSize)
             .onGloballyPositioned { coords ->
                 val pos = coords.positionInRoot()
                 onCenterMeasured(pos.y + coords.size.height * 0.5f)
@@ -251,7 +268,7 @@ private fun DockIconSlot(
                 Image(
                     painter = painterResource(drawableRes),
                     contentDescription = label,
-                    modifier = Modifier.size(43.dp)
+                    modifier = Modifier.size(slotSize - 5.dp)
                 )
             }
             bitmap != null -> {
@@ -259,14 +276,14 @@ private fun DockIconSlot(
                     bitmap = bitmap,
                     contentDescription = label,
                     modifier = Modifier
-                        .size(42.dp)
+                        .size(slotSize - 6.dp)
                         .clip(RoundedCornerShape(11.dp))
                 )
             }
             else -> {
                 Box(
                     modifier = Modifier
-                        .size(42.dp)
+                        .size(slotSize - 6.dp)
                         .clip(RoundedCornerShape(11.dp))
                         .background(palette.accentCobalt.copy(alpha = 0.2f)),
                     contentAlignment = Alignment.Center

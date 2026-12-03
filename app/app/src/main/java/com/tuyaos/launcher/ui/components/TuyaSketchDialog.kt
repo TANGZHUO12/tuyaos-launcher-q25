@@ -36,6 +36,12 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.tuyaos.launcher.ui.theme.LocalTuyaPalette
 
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 /** Q25 3.5寸屏专属涂鸦风弹窗：手绘描边 + 更大输入框与操作按钮热区 */
 @Composable
 fun TuyaSketchDialog(
@@ -200,6 +206,129 @@ fun TuyaDialogActionButton(
             color = fg,
             fontSize = 12.5.sp,
             fontWeight = FontWeight.Bold
+        )
+    }
+}
+
+@Composable
+fun CreateDocDialog(
+    onDismiss: () -> Unit,
+    onConfirm: (name: String, ext: String) -> Unit
+) {
+    val palette = LocalTuyaPalette.current
+    var name by remember { mutableStateOf("") }
+    var ext by remember { mutableStateOf("md") }
+
+    TuyaSketchDialog(
+        title = "新建文档",
+        onDismiss = onDismiss,
+        actions = {
+            TuyaDialogActionButton("取消", onClick = onDismiss)
+            Spacer(Modifier.width(10.dp))
+            TuyaDialogActionButton(
+                text = "创建并打开",
+                accent = palette.accentCobalt,
+                filled = true,
+                onClick = { if (name.isNotBlank()) onConfirm(name.trim(), ext) }
+            )
+        }
+    ) {
+        TuyaSketchTextField(
+            value = name,
+            onValueChange = { name = it },
+            placeholder = "例如：读书笔记"
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            listOf("md" to "Markdown (.md)", "txt" to "纯文本 (.txt)").forEach { (value, label) ->
+                val selected = ext == value
+                val accent = if (value == "md") palette.accentCobalt else palette.accentMint
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (selected) accent.copy(alpha = 0.22f) else palette.inkPrimary.copy(alpha = 0.05f))
+                        .border(
+                            width = if (selected) 1.5.dp else 1.dp,
+                            color = if (selected) accent else palette.divider,
+                            shape = RoundedCornerShape(10.dp)
+                        )
+                        .clickable { ext = value }
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        text = label,
+                        color = palette.inkPrimary,
+                        fontSize = 12.5.sp,
+                        fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SmallGraffitiChip(
+    text: String,
+    accent: Color,
+    onClick: () -> Unit
+) {
+    val palette = LocalTuyaPalette.current
+    Surface(
+        color = palette.surfaceBar,
+        shape = RoundedCornerShape(11.dp),
+        border = BorderStroke(1.2.dp, palette.inkBorder.copy(alpha = 0.65f)),
+        modifier = Modifier.clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(6.5.dp)
+                    .clip(CircleShape)
+                    .background(accent)
+            )
+            Spacer(Modifier.width(5.dp))
+            Text(
+                text = text,
+                color = palette.inkPrimary,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
+
+@Composable
+fun TextInputDialog(
+    title: String,
+    initial: String,
+    placeholder: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit
+) {
+    val palette = LocalTuyaPalette.current
+    var text by remember(initial) { mutableStateOf(initial) }
+
+    TuyaSketchDialog(
+        title = title,
+        onDismiss = onDismiss,
+        actions = {
+            TuyaDialogActionButton("取消", onClick = onDismiss)
+            Spacer(Modifier.width(10.dp))
+            TuyaDialogActionButton(
+                text = "确定",
+                accent = palette.accentCobalt,
+                filled = true,
+                onClick = { if (text.isNotBlank()) onConfirm(text.trim()) }
+            )
+        }
+    ) {
+        TuyaSketchTextField(
+            value = text,
+            onValueChange = { text = it },
+            placeholder = placeholder
         )
     }
 }

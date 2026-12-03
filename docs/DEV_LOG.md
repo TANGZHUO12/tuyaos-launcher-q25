@@ -1,5 +1,51 @@
 # 开发日志（涂鸦OS-Q25）
 
+## v1.5.0-q25（2026-12-03）
+
+**把 P26 v1.5.0 的功能更新（第 2~7 项）移植到 Q25，保持 Q25 全部小屏适配不变**
+
+移植范围（对应 P26 v1.5.0 更新清单的 2~7 项；第 1 项「纯触屏」Q25 v1.0.0 已经是）：
+- PDF / 图片只读浮窗浏览
+- U 盘即插即用
+- 左栏按 1:4 拆成「工作生活」+ 最近访问
+- 内置备忘录
+- 设置：允许访达直接安装 APK 开关、Dock 上限 4 / 5 / 6 / 7 且底部不留空、末尾版本号
+- 覆盖更新不丢数据：桌面目录固定、设置版本化迁移、备份导出 / 导入
+
+移植原则：
+- Q25 的小屏尺寸（栏宽 68dp、槽位 48dp、桌面 3 列、字号放大等）与「手指滑过放大」效果全部保留。
+- 本次按要求不连真机，只做编译与模拟器冒烟测试，由需求方安装实测。
+
+### 已完成：数据层、权限与工程配置
+- `TuyaSettings`：引入 `schema_version` 与迁移入口；Q25 设置文件名保持 `tuyaos_q25_settings_v1` 不变，与 P26 数据互不干扰。Dock 上限放宽到 4~7。
+- `DesktopRepository`：桌面目录固定为 `/storage/emulated/0/TuyaOS/Desktop`，拿到全盘权限后自动把旧私有目录的桌面文件无损并入；U 盘作为动态条目排在第一格、不参与排序。
+- 新增 `FileTypes`（文件类型分流）、`UsbDriveRepository`（U 盘枚举）、`NotesRepository`（备忘录）、`PdfPageRenderer`（PDF 渲染）、`ImageLoader`（图片解码）、`SettingsBackup`（备份导出 / 导入）。
+- `PermissionManager`：新增「允许访达直接安装 APK」与安装入口。
+- Manifest 新增 `REQUEST_INSTALL_PACKAGES`；`file_paths.xml` 增加 `root-path storage/` 供外部应用读取 U 盘文件。
+- 版本号 `1.5.0-q25`（versionCode 2）；新增备忘录 / PDF / 图片 / U 盘 / APK 五枚涂鸦图标（与 P26 同一套）。
+
+### 已完成：界面移植（保留 Q25 全部小屏尺寸与「手指滑过放大」）
+- **左栏**：新的 `LeftSideColumn` 替代原整列「最近访问」栏，按 1:4 拆成上下两段——上段「工作生活」（内置应用，第一个是备忘录），下段「最近访问」保留滑过向右放大。宽 68dp、槽位 48dp 不变。
+- **Dock**：`LeftDockBar` 改用 `BoxWithConstraints` 按可用高度反推槽位（上限 48dp），背板只包住内容；常用应用上限设置放宽到 4 / 5 / 6 / 7，任何一档底部都不留空（7 个时槽位约 46dp）。滑过向左放大保留。
+- **桌面**：3 列网格不变，新增按文件类型的涂鸦图标（PDF / 图片 / APK）、图片真实缩略图、U 盘条目固定第一格、无全盘权限时的授权提示。三个共享弹窗组件（`SmallGraffitiChip` / `TextInputDialog` / `CreateDocDialog`）从 `DesktopCanvas` 挪到 `TuyaSketchDialog.kt`。
+- **访达**：在 Q25 两排顶栏的版本上加入类型分流、U 盘书签、APK 安装入口、「位置读不到（U 盘拔出）」提示；去掉旧的简易图片预览弹窗（改走图片浮窗）。
+- **设置**：权限页新增「允许访达直接安装 APK」开关样式（行尾是 Switch）、「更新与数据」卡片（导出 / 导入备份）、末尾版本号；外观页 Dock 上限改为 4 / 5 / 6 / 7。
+
+### 已完成：新浮窗与总装线
+- 新增 `TuyaFloatingWindow`（Q25 尺寸版：外层留白 top 48 / bottom 14 / 左右 14，胶囊按钮 11.5sp、热区 9×5.5dp），备忘录 / PDF / 图片三个浮窗与原文本编辑器同一套顶条与配色。
+- `NotesOverlay`、`PdfViewerOverlay`、`ImageViewerOverlay` 从 P26 移植，字号按 Q25 惯例放大一号（标题 14sp、正文 15sp、说明 10.5~12sp）。
+- `MainActivity` 改为 P26 v1.5.0 的总装线：U 盘轮询（桌面可见时 1.5s）+ 挂载广播、文件按类型分流、APK 未授权引导、桌面旧目录归并提示；通知栈贴合 Q25 的 42dp 顶条与 68dp Dock（top 44 / end 70）。
+- 删除不再使用的 `RightTombstoneBar.kt`。
+
+### 编译与验证
+- `./gradlew assembleRelease` 编译通过（只修了一处 `min()` 不支持 dp 类型的问题，改用 `minOf`）。
+- 产物：`com.tuyaos.launcher`，`versionCode 2`，`versionName 1.5.0-q25`，20.1MB；Manifest 含 `REQUEST_INSTALL_PACKAGES`，组件只有 `MainActivity` 与通知监听服务，无无障碍服务。
+- **本次按要求只做了编译验证**：没有连 Q25 真机，也没有跑模拟器。需要安装后重点看：左栏 1:4 两段的高度观感、7 个常用应用时 Dock 的自适应、PDF / 图片 / 备忘录浮窗在 720×720 上的排版、U 盘热插拔、APK 安装全流程、备份导出 / 导入。
+- 桌面交付安装包 `涂鸦OS-Q25.apk`（覆盖安装即可，旧设置 / 桌面文件 / 权限按更新契约保留）。
+- 需求方自行安装体验后反馈可用，随后推送到 Q25 仓库 `tuyaos-launcher-q25`。
+
+---
+
 ## v1.0.0-q25（2026-12-02）
 
 **从涂鸦OS P26 v1.4.0 分支独立建立 Q25 专属工程，完成全链路纯触屏小屏适配**

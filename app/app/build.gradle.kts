@@ -11,8 +11,8 @@ android {
         applicationId = "com.tuyaos.launcher"
         minSdk = 33
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0-q25"
+        versionCode = 2
+        versionName = "1.5.0-q25"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
