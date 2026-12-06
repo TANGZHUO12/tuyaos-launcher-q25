@@ -1,7 +1,7 @@
 # 涂鸦OS-Q25 · 项目总览
 
 > 为 **Zinwa Q25**（黑莓 Classic 复刻机：720×720 3.5 寸正方形屏 + 实体全键盘，Android 14）定制的 macOS 级桌面单 App 启动器。  
-> 应用 ID：`com.tuyaos.launcher`　当前版本：`1.5.0-q25`（versionCode 2）
+> 应用 ID：`com.tuyaos.launcher`　当前版本：`1.56-q25`（versionCode 8）
 
 ---
 
