@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Surface
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -45,6 +46,7 @@ import androidx.compose.ui.unit.sp
 import com.tuyaos.launcher.BuildConfig
 import com.tuyaos.launcher.R
 import com.tuyaos.launcher.data.TuyaConfig
+import com.tuyaos.launcher.data.UpdateUiState
 import com.tuyaos.launcher.data.WallpaperRepository
 import com.tuyaos.launcher.permissions.PermissionSummary
 import com.tuyaos.launcher.ui.theme.LocalTuyaPalette
@@ -69,6 +71,10 @@ fun SettingsOverlay(
     desktopPath: String,
     permissionSummary: PermissionSummary,
     backupStatus: String?,
+    updateState: UpdateUiState,
+    onCheckUpdate: () -> Unit,
+    onDownloadUpdate: () -> Unit,
+    onInstallUpdate: () -> Unit,
     onUpdateConfig: ((TuyaConfig) -> TuyaConfig) -> Unit,
     onPickCustomWallpaper: () -> Unit,
     onDeleteCustomWallpaper: (String) -> Unit,
@@ -178,6 +184,10 @@ fun SettingsOverlay(
                             desktopPath = desktopPath,
                             summary = permissionSummary,
                             backupStatus = backupStatus,
+                            updateState = updateState,
+                            onCheckUpdate = onCheckUpdate,
+                            onDownloadUpdate = onDownloadUpdate,
+                            onInstallUpdate = onInstallUpdate,
                             onOpenPermissionSetting = onOpenPermissionSetting,
                             onRefreshPermissions = onRefreshPermissions,
                             onSwitchStockLauncher = onSwitchStockLauncher,
@@ -364,6 +374,10 @@ private fun PermissionsAndSystemTab(
     desktopPath: String,
     summary: PermissionSummary,
     backupStatus: String?,
+    updateState: UpdateUiState,
+    onCheckUpdate: () -> Unit,
+    onDownloadUpdate: () -> Unit,
+    onInstallUpdate: () -> Unit,
     onOpenPermissionSetting: (String) -> Unit,
     onRefreshPermissions: () -> Unit,
     onSwitchStockLauncher: () -> Unit,
@@ -466,6 +480,14 @@ private fun PermissionsAndSystemTab(
             )
         }
     }
+
+    // 检查更新（权限设置的最下面，版本号上方）
+    UpdateCard(
+        state = updateState,
+        onCheck = onCheckUpdate,
+        onDownload = onDownloadUpdate,
+        onInstall = onInstallUpdate
+    )
 
     // 版本号（权限设置的最末尾）
     val context = LocalContext.current
@@ -636,5 +658,131 @@ private fun SegmentPill(
             fontSize = 11.5.sp,
             fontWeight = FontWeight.Bold
         )
+    }
+}
+
+/**
+ * 「检查更新」卡片：未检查 / 检查中 / 已是最新 / 发现新版本（含更新说明）/ 下载中（进度）/ 下载完成待安装 / 失败可重试。
+ */
+@Composable
+private fun UpdateCard(
+    state: UpdateUiState,
+    onCheck: () -> Unit,
+    onDownload: () -> Unit,
+    onInstall: () -> Unit
+) {
+    val palette = LocalTuyaPalette.current
+    SettingSectionCard("检查更新") {
+        when (state) {
+            is UpdateUiState.Idle -> {
+                UpdateRow(
+                    text = "当前版本 v${BuildConfig.VERSION_NAME}",
+                    actionLabel = "检查更新",
+                    actionColor = palette.accentCobalt,
+                    onAction = onCheck
+                )
+            }
+
+            is UpdateUiState.Checking -> {
+                Text("正在检查…", color = palette.inkSecondary, fontSize = 11.sp)
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = palette.accentCobalt
+                )
+            }
+
+            is UpdateUiState.UpToDate -> {
+                UpdateRow(
+                    text = "已是最新版本 v${BuildConfig.VERSION_NAME}",
+                    actionLabel = "再检查一次",
+                    actionColor = palette.accentCobalt,
+                    onAction = onCheck
+                )
+            }
+
+            is UpdateUiState.Available -> {
+                Text(
+                    text = "发现新版本 ${state.info.versionName}",
+                    color = palette.accentMint,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                if (state.info.changelog.isNotBlank()) {
+                    Text(
+                        text = state.info.changelog,
+                        color = palette.inkSecondary,
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp
+                    )
+                }
+                UpdateRow(
+                    text = "下载后覆盖安装，设置与桌面文件都会保留",
+                    actionLabel = "下载更新",
+                    actionColor = palette.accentCobalt,
+                    onAction = onDownload
+                )
+            }
+
+            is UpdateUiState.Downloading -> {
+                Text(
+                    text = "正在下载 ${state.percent}%",
+                    color = palette.inkPrimary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                LinearProgressIndicator(
+                    progress = { state.percent / 100f },
+                    modifier = Modifier.fillMaxWidth(),
+                    color = palette.accentCobalt
+                )
+            }
+
+            is UpdateUiState.Ready -> {
+                UpdateRow(
+                    text = "下载完成 ${state.info.versionName}",
+                    actionLabel = "立即安装",
+                    actionColor = palette.accentMint,
+                    onAction = onInstall
+                )
+            }
+
+            is UpdateUiState.Failed -> {
+                Text(
+                    text = state.message,
+                    color = palette.accentCoral,
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp
+                )
+                UpdateRow(
+                    text = "可以稍后再试",
+                    actionLabel = "重新检查",
+                    actionColor = palette.accentCobalt,
+                    onAction = onCheck
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun UpdateRow(
+    text: String,
+    actionLabel: String,
+    actionColor: androidx.compose.ui.graphics.Color,
+    onAction: () -> Unit
+) {
+    val palette = LocalTuyaPalette.current
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = text,
+            color = palette.inkSecondary,
+            fontSize = 11.sp,
+            modifier = Modifier.weight(1f).padding(end = 8.dp)
+        )
+        SmallGraffitiChip(actionLabel, actionColor, onAction)
     }
 }

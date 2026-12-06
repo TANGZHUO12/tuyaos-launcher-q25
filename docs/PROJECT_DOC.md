@@ -65,6 +65,17 @@ com.tuyaos.launcher
 
 ---
 
+## 检查更新（设置 → 权限与系统 最下面）
+
+- 读 COS 上的 `version.json` 比对 `versionCode`，有新版显示说明并下载（带进度），
+  校验 SHA-256 后调系统安装器覆盖安装，设置与桌面文件保留。
+- 服务器：桶 `tuyaos-update-1443675672`（广州），本机渠道 `apps/tuyaos-q25/`。
+- 约束：安装包对象名不能以 `.apk` 结尾（COS 默认域名 `403 DownloadForbidden`），
+  用 `.apk.bin` + `application/octet-stream`；`version.json` 设 `no-cache`。
+- 发布流程见 skill「腾讯云上传」。
+
+---
+
 ## 顶条显示（设置 → 壁纸与外观 → 顶条显示）
 
 - **性能监控**（默认开）：顶条中间的 CPU / GPU / 内存胶囊，点按展开详情。

@@ -55,6 +55,8 @@ import com.tuyaos.launcher.data.SettingsBackup
 import com.tuyaos.launcher.data.SystemStatsMonitor
 import com.tuyaos.launcher.data.TombstoneRepository
 import com.tuyaos.launcher.data.TuyaNotificationBus
+import com.tuyaos.launcher.data.UpdateRepository
+import com.tuyaos.launcher.data.UpdateUiState
 import com.tuyaos.launcher.data.UsbDriveRepository
 import com.tuyaos.launcher.data.WallpaperRepository
 import com.tuyaos.launcher.admin.ScreenLockController
@@ -99,6 +101,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var notesRepo: NotesRepository
     private lateinit var settingsBackup: SettingsBackup
     private lateinit var lockController: ScreenLockController
+    private lateinit var updateRepo: UpdateRepository
 
     private val frameMetricsListener = Window.OnFrameMetricsAvailableListener { _, metrics, _ ->
         val drawNs = metrics.getMetric(FrameMetrics.DRAW_DURATION)
@@ -140,6 +143,7 @@ class MainActivity : ComponentActivity() {
         statsMonitor = SystemStatsMonitor(this)
         permissionManager = PermissionManager(this)
         lockController = ScreenLockController(this)
+        updateRepo = UpdateRepository(this, UpdateRepository.URL_Q25)
         notesRepo = NotesRepository(this)
         settingsBackup = SettingsBackup(this, settings, notesRepo, desktopRepo)
 
@@ -167,6 +171,7 @@ class MainActivity : ComponentActivity() {
                 notesRepo = notesRepo,
                 settingsBackup = settingsBackup,
                 lockController = lockController,
+                updateRepo = updateRepo,
                 resumeTick = resumeTrigger,
                 resumed = isResumed,
                 usbEventTick = usbEventTick
@@ -218,6 +223,7 @@ private fun TuyaDesktopRoot(
     notesRepo: NotesRepository,
     settingsBackup: SettingsBackup,
     lockController: ScreenLockController,
+    updateRepo: UpdateRepository,
     resumeTick: Int,
     resumed: Boolean,
     usbEventTick: Int
@@ -245,6 +251,7 @@ private fun TuyaDesktopRoot(
     var pendingApk by remember { mutableStateOf<File?>(null) }
     var showApkPermissionDialog by remember { mutableStateOf(false) }
     var backupStatus by remember { mutableStateOf<String?>(null) }
+    var updateState by remember { mutableStateOf<UpdateUiState>(UpdateUiState.Idle) }
     var toast by remember { mutableStateOf<String?>(null) }
 
     val builtInApps = remember {
@@ -275,6 +282,42 @@ private fun TuyaDesktopRoot(
 
     fun showToast(message: String) {
         toast = message
+    }
+
+    fun checkUpdate() {
+        if (updateState is UpdateUiState.Checking || updateState is UpdateUiState.Downloading) return
+        updateState = UpdateUiState.Checking
+        scope.launch {
+            updateRepo.check()
+                .onSuccess { info ->
+                    updateState = if (info == null) UpdateUiState.UpToDate else UpdateUiState.Available(info)
+                }
+                .onFailure { err ->
+                    updateState = UpdateUiState.Failed(err.message ?: "检查失败，请检查网络")
+                }
+        }
+    }
+
+    fun downloadUpdate() {
+        val info = (updateState as? UpdateUiState.Available)?.info ?: return
+        updateState = UpdateUiState.Downloading(0)
+        scope.launch {
+            updateRepo.download(info) { percent ->
+                updateState = UpdateUiState.Downloading(percent)
+            }
+                .onSuccess { file -> updateState = UpdateUiState.Ready(file, info) }
+                .onFailure { err -> updateState = UpdateUiState.Failed(err.message ?: "下载失败，请重试") }
+        }
+    }
+
+    fun installUpdate() {
+        val ready = updateState as? UpdateUiState.Ready ?: return
+        if (!permissionManager.canRequestPackageInstalls()) {
+            showToast("请先允许涂鸦OS 安装应用，再回来点「立即安装」")
+            permissionManager.openSettingFor(PermissionManager.ID_INSTALL_APK)
+            return
+        }
+        if (!permissionManager.installApk(ready.file)) showToast("无法调起系统安装器")
     }
 
     fun installApk(target: File) {
@@ -631,6 +674,10 @@ private fun TuyaDesktopRoot(
                         desktopPath = desktopRepo.getDesktopRootDir().absolutePath,
                         permissionSummary = permissionSummary,
                         backupStatus = backupStatus,
+                        updateState = updateState,
+                        onCheckUpdate = { checkUpdate() },
+                        onDownloadUpdate = { downloadUpdate() },
+                        onInstallUpdate = { installUpdate() },
                         onUpdateConfig = { transform -> settings.update(transform) },
                         onPickCustomWallpaper = {
                             wallpaperPicker.launch(arrayOf("image/*"))

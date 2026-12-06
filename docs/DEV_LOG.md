@@ -1,5 +1,22 @@
 # 开发日志（涂鸦OS-Q25）
 
+## v1.55-q25（2026-12-06）
+
+**设置里新增「检查更新」：检查 → 下载 → 校验 → 覆盖安装**
+
+- 位置：设置 → 权限与系统 最下面（版本号上方），样式同页，字号按 Q25 小屏放大。
+- 流程：读 `version.json` → 比对 `versionCode` → 显示版本名与更新说明 → 下载（带进度）→
+  校验 SHA-256 与大小 → 调起系统安装器覆盖安装，设置与桌面文件全部保留。
+- 服务器：COS 桶 `tuyaos-update-1443675672`（广州），本机渠道 `apps/tuyaos-q25/`，
+  清单地址 `https://tuyaos-update-1443675672.cos.ap-guangzhou.myqcloud.com/apps/tuyaos-q25/version.json`
+- 新增 `data/UpdateRepository` 与 `UpdateUiState`（七态），Manifest 补 `INTERNET`。
+- 实测坑：COS 默认域名禁止下载 `.apk` 后缀（`DownloadForbidden`），须用 `.apk.bin` +
+  `application/octet-stream`；`version.json` 须 `Cache-Control: no-cache`。
+- 真机验证（Q25）：清单读取、版本比对、更新说明、下载 20MB、哈希校验、调起安装器全部正常。
+- 版本：`1.55-q25`（versionCode 7）。
+
+---
+
 ## v1.54-q25（2026-12-06）
 
 **顶条可配置：性能监控条可关闭，原位可换成「轻触锁屏」条**
