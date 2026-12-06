@@ -4,6 +4,9 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -55,6 +58,9 @@ fun TopMenuBar(
     statsFlow: StateFlow<SystemStats>,
     permissionSummary: PermissionSummary,
     unreadNotificationCount: Int,
+    showPerfMonitor: Boolean,
+    showLockBar: Boolean,
+    onLockScreen: () -> Unit,
     onRefreshDesktop: () -> Unit,
     onOpenSettings: () -> Unit,
     onToggleNotificationCenter: () -> Unit,
@@ -163,43 +169,16 @@ fun TopMenuBar(
                 }
             }
 
-            // 中区：CPU / GPU / 内存 实时监测胶囊
-            Box {
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(palette.inkPrimary.copy(alpha = 0.055f))
-                        .border(1.dp, palette.divider, RoundedCornerShape(8.dp))
-                        .clickable { statsExpanded = true }
-                        .padding(horizontal = 7.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    MetricPill("C", "${stats.cpuPercent}%", palette.accentCobalt)
-                    MetricPill("G", "${stats.gpuPercent}%", palette.accentMint)
-                    MetricPill("M", "${stats.ramPercent}%", palette.accentCoral)
-                }
-
-                DropdownMenu(
+            // 中区：性能监控胶囊 / 「轻触锁屏」条（两者互斥，可在设置里切换）
+            when {
+                showPerfMonitor -> PerfMonitorBar(
+                    stats = stats,
                     expanded = statsExpanded,
-                    onDismissRequest = { statsExpanded = false },
-                    modifier = Modifier.background(palette.surfaceCard)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Text("Q25 实时性能 (MT8781 / Mali-G57)", color = palette.inkPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        Text("CPU：${stats.cpuPercent}%", color = palette.accentCobalt, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
-                        Text("GPU：${stats.gpuPercent}%", color = palette.accentMint, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
-                        Text(
-                            String.format("RAM：%.1f / %.1f GB (%d%%)", stats.ramUsedGb, stats.ramTotalGb, stats.ramPercent),
-                            color = palette.accentCoral,
-                            fontSize = 12.sp,
-                            fontFamily = FontFamily.Monospace
-                        )
-                    }
-                }
+                    onExpand = { statsExpanded = true },
+                    onDismiss = { statsExpanded = false }
+                )
+
+                showLockBar -> LockBar(onLockScreen = onLockScreen)
             }
 
             // 右区：4G/5G + Wi-Fi + 电池与百分比 + 时间与通知入口
@@ -284,6 +263,94 @@ fun TopMenuBar(
                 }
             }
         }
+    }
+}
+
+/**
+ * 顶条性能监控胶囊：CPU / GPU / 内存实时占比，点按展开详情。可在设置 → 壁纸与外观 → 顶条显示里关闭。
+ */
+@Composable
+private fun PerfMonitorBar(
+    stats: SystemStats,
+    expanded: Boolean,
+    onExpand: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val palette = LocalTuyaPalette.current
+    Box {
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .background(palette.inkPrimary.copy(alpha = 0.055f))
+                .border(1.dp, palette.divider, RoundedCornerShape(8.dp))
+                .clickable(onClick = onExpand)
+                .padding(horizontal = 7.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            MetricPill("C", "${stats.cpuPercent}%", palette.accentCobalt)
+            MetricPill("G", "${stats.gpuPercent}%", palette.accentMint)
+            MetricPill("M", "${stats.ramPercent}%", palette.accentCoral)
+        }
+
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = onDismiss,
+            modifier = Modifier.background(palette.surfaceCard)
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Text("Q25 实时性能 (MT8781 / Mali-G57)", color = palette.inkPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text("CPU：${stats.cpuPercent}%", color = palette.accentCobalt, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                Text("GPU：${stats.gpuPercent}%", color = palette.accentMint, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                Text(
+                    String.format("RAM：%.1f / %.1f GB (%d%%)", stats.ramUsedGb, stats.ramTotalGb, stats.ramPercent),
+                    color = palette.accentCoral,
+                    fontSize = 12.sp,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 顶条「轻触锁屏」条：连点两下才锁屏，单点没有反应（防误触）。
+ * 外观与性能监控胶囊同款：浅墨底 + 细描边 + 圆角 + 彩色小圆点。
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun LockBar(onLockScreen: () -> Unit) {
+    val palette = LocalTuyaPalette.current
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(palette.inkPrimary.copy(alpha = 0.055f))
+            .border(1.dp, palette.divider, RoundedCornerShape(8.dp))
+            .combinedClickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {},
+                onDoubleClick = onLockScreen
+            )
+            .padding(horizontal = 9.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(4.5.dp)
+                .clip(CircleShape)
+                .background(palette.accentMustard)
+        )
+        Text(
+            text = "轻触锁屏",
+            color = palette.inkPrimary,
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.Bold
+        )
     }
 }
 

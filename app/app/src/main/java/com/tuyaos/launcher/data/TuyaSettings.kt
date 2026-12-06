@@ -30,7 +30,10 @@ data class TuyaConfig(
     val dockPackages: List<String> = emptyList(),
     val appFolders: List<AppFolder> = emptyList(),
     val desktopShortcuts: List<DesktopShortcutRef> = emptyList(),
-    val desktopOrder: List<String> = emptyList()
+    val desktopOrder: List<String> = emptyList(),
+    // 顶条显示：性能监控与「轻触锁屏」二选一（也可都关）
+    val showPerfMonitor: Boolean = true,
+    val showLockBar: Boolean = false
 )
 
 /**
@@ -126,7 +129,9 @@ class TuyaSettings(context: Context) {
             dockPackages = decodeStringList(prefs.getString(KEY_DOCK_PACKAGES, null)),
             appFolders = decodeFolders(prefs.getString(KEY_APP_FOLDERS, null)),
             desktopShortcuts = decodeShortcuts(prefs.getString(KEY_DESKTOP_SHORTCUTS, null)),
-            desktopOrder = decodeStringList(prefs.getString(KEY_DESKTOP_ORDER, null))
+            desktopOrder = decodeStringList(prefs.getString(KEY_DESKTOP_ORDER, null)),
+            showPerfMonitor = prefs.getBoolean(KEY_SHOW_PERF_MONITOR, true),
+            showLockBar = prefs.getBoolean(KEY_SHOW_LOCK_BAR, false)
         )
     }
 
@@ -140,6 +145,8 @@ class TuyaSettings(context: Context) {
             .putString(KEY_APP_FOLDERS, encodeFolders(c.appFolders))
             .putString(KEY_DESKTOP_SHORTCUTS, encodeShortcuts(c.desktopShortcuts))
             .putString(KEY_DESKTOP_ORDER, encodeStringList(c.desktopOrder))
+            .putBoolean(KEY_SHOW_PERF_MONITOR, c.showPerfMonitor)
+            .putBoolean(KEY_SHOW_LOCK_BAR, c.showLockBar)
             .apply()
     }
 
@@ -228,12 +235,15 @@ class TuyaSettings(context: Context) {
         private const val KEY_APP_FOLDERS = "app_folders"
         private const val KEY_DESKTOP_SHORTCUTS = "desktop_shortcuts"
         private const val KEY_DESKTOP_ORDER = "desktop_order"
+        private const val KEY_SHOW_PERF_MONITOR = "show_perf_monitor"
+        private const val KEY_SHOW_LOCK_BAR = "show_lock_bar"
 
         /** 备份导入时允许写回的键（不含 schema_version，它总是写为当前版本） */
         private val ALL_KEYS = setOf(
             KEY_DARK_THEME, KEY_ACTIVE_WALLPAPER, KEY_CUSTOM_WALLPAPERS,
             KEY_DOCK_MAX_USER, KEY_DOCK_PACKAGES, KEY_APP_FOLDERS,
-            KEY_DESKTOP_SHORTCUTS, KEY_DESKTOP_ORDER
+            KEY_DESKTOP_SHORTCUTS, KEY_DESKTOP_ORDER,
+            KEY_SHOW_PERF_MONITOR, KEY_SHOW_LOCK_BAR
         )
     }
 }
